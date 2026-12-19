@@ -22,8 +22,9 @@ const MIN_FILL_TIME_MS = 3000;
 
 const isUpper = (c) => c >= "A" && c <= "Z";
 
-// "tmEPfHRhKlnimUMZ": capitals scattered through a word. A real name has one
-// per part ("McDonald", "DeLaCruz"), or flips case once ("sMITH" in caps lock).
+// "tmEPfHRhKlnimUMZ": capitals scattered through a word. "McDonald",
+// "DeLaCruz" and caps lock ("sMITH") pass; a full name typed with no spaces
+// ("DeAndreMcCoy") can trip it, and is then kept, as below.
 function machineMadeWord(w) {
   let innerCaps = 0;
   let flips = 0;
@@ -52,7 +53,7 @@ function dotStuffedGmail(email) {
 export function screenSignup(b) {
   if (typeof b.fax === "string" && b.fax.trim() !== "") return "honeypot";
   const fillTimeMs = Number(b.fillTimeMs);
-  if (!Number.isFinite(fillTimeMs) || fillTimeMs < MIN_FILL_TIME_MS) return "no fill time";
+  if (!Number.isFinite(fillTimeMs) || fillTimeMs < MIN_FILL_TIME_MS) return "fill time";
   if (machineMadeName(b.firstName) || machineMadeName(b.lastName)) return "machine-made name";
   if (dotStuffedGmail(b.email)) return "dot-stuffed gmail";
   return null;
@@ -218,7 +219,8 @@ export const handler = async (event) => {
       );
 
     // Kept in the website's own record, marked, so a real buyer screened by
-    // mistake can be added by hand; sent nowhere else. A bot learns nothing.
+    // mistake can be found (raw->>'screened' is not null) and added by hand;
+    // sent nowhere else. A bot learns nothing.
     if (screened) {
       console.warn("Buyer signup screened as a bot:", screened, submissionId);
       try {

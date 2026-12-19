@@ -280,7 +280,7 @@ const expectKeptButNotSent = async (payload, reason) => {
 };
 
 test("the 2026-12-19 bot sign-up never reaches dotato, and is kept for the record", async () => {
-  await expectKeptButNotSent(BOT_2026_12_19, "no fill time");
+  await expectKeptButNotSent(BOT_2026_12_19, "fill time");
   axios.post.mockClear();
   // Even when it waits on the page and leaves the honeypot empty, its name gives it away.
   await expectKeptButNotSent({ ...BOT_2026_12_19, fax: "", fillTimeMs: 9000 }, "machine-made name");
@@ -301,7 +301,7 @@ test("a filled honeypot or a form sent too fast is kept but not sent on", async 
   await expectKeptButNotSent(realBuyerFormPayload({ fax: "555-1234" }), "honeypot");
   for (const fillTimeMs of [400, 2999, "soon", undefined]) {
     axios.post.mockClear();
-    await expectKeptButNotSent(realBuyerFormPayload({ fillTimeMs }), "no fill time");
+    await expectKeptButNotSent(realBuyerFormPayload({ fillTimeMs }), "fill time");
   }
 });
 
@@ -329,4 +329,24 @@ test("real names with capitals inside them, or typed with caps lock, go through"
   expect(callsTo("/hvg-buyers/")).toHaveLength(1);
   const [[, stored]] = callsTo(SUPABASE_PATH);
   expect(stored.raw).not.toHaveProperty("screened");
+});
+
+test("a screened signup reaches neither the sheet nor dotato, even with both configured", async () => {
+  const SHEET_URL = "https://script.google.example/buyer";
+  vi.stubEnv("REACT_APP_GOOGLE_APPS_SCRIPT_URL_BUYER", SHEET_URL);
+  vi.stubEnv("DOTATO_BUYERS_WEBHOOK_URL", DOTATO_URL);
+  vi.resetModules();
+  const { handler: withSheet } = await import("../../netlify/functions/newBuyer.js");
+  const res = await withSheet(
+    {
+      httpMethod: "POST",
+      headers: {},
+      body: JSON.stringify(realBuyerFormPayload({ email: "zed.ek.i.w.al.l.8.5.82@gmail.com" })),
+    },
+    {}
+  );
+  expect(res.statusCode).toBe(200);
+  expect(axios.post).toHaveBeenCalledTimes(1);
+  const [[, stored]] = callsTo(SUPABASE_PATH);
+  expect(stored.raw.screened).toBe("dot-stuffed gmail");
 });
