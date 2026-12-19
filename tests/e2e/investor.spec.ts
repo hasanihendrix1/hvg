@@ -129,6 +129,9 @@ test("buyer signup validates and submits the legacy-compatible payload", async (
   await expect(page.getByText("You're on the list")).toBeVisible();
   expect(payload.number).toBe("(404) 555-0142"); // legacy field name
   expect(payload.consentMarketing).toBe(true);
+  // The bot screen in newBuyer reads both; without them the signup goes nowhere.
+  expect(payload.fax).toBe("");
+  expect(payload.fillTimeMs).toBeGreaterThan(0);
 });
 
 test("hand-entered gaps and typos never reach a card", async ({ page }) => {

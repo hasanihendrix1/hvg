@@ -25,6 +25,7 @@ export default function BuyerSignup() {
   const [dealAlerts, setDealAlerts] = useState(false);
   const [dealUpdates, setDealUpdates] = useState(false);
   const [status, setStatus] = useState<Status>("idle");
+  const [fax, setFax] = useState(""); // honeypot
   const [fieldError, setFieldError] = useState("");
   const formRef = React.useRef<HTMLFormElement>(null);
 
@@ -86,6 +87,9 @@ export default function BuyerSignup() {
           consentDealAlerts: dealAlerts,
           consentDealUpdates: dealUpdates,
           investorLiftScore: 0,
+          fax,
+          // From navigation, not hydration: a person may type before the island wakes.
+          fillTimeMs: Math.round(performance.now()),
           level: "Potential Buyer",
         }),
       });
@@ -228,6 +232,19 @@ export default function BuyerSignup() {
         See our <a href="/investor-sms-terms">Investor SMS Terms</a> and{" "}
         <a href="/investor-text-consent">how investors agree to texts</a>.
       </p>
+      {/* Named "fax" so password managers ignore it; bots fill everything. */}
+      <div style={{ display: "none" }} aria-hidden="true">
+        <label htmlFor={`${uid}-fax`}>Fax</label>
+        <input
+          id={`${uid}-fax`}
+          name="fax"
+          type="text"
+          tabIndex={-1}
+          autoComplete="off"
+          value={fax}
+          onChange={(e) => setFax(e.target.value)}
+        />
+      </div>
       <button
         type="submit"
         className="btn btn-primary"

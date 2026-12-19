@@ -9,6 +9,7 @@ vi.mock("axios", () => {
 import axios from "axios";
 import {
   handler,
+  screenSignup,
   BUYER_CONSENT_TEXT,
   BUYER_DEAL_ALERTS_CONSENT_TEXT,
   BUYER_DEAL_ALERTS_CONSENT_VERSION,
@@ -36,6 +37,8 @@ const realBuyerFormPayload = (overrides = {}) => ({
   buyerType: "Cash Buyer",
   level: "Potential Buyer",
   consentMarketing: true,
+  fax: "",
+  fillTimeMs: 9000,
   ...overrides,
 });
 
@@ -247,4 +250,83 @@ test("the sheet mirror gets the same yes-or-no per box as the records", async ()
   const [[, mirrored]] = callsTo(SHEET_URL);
   expect(mirrored.consentDealAlerts).toBe(false);
   expect(mirrored.consentDealUpdates).toBe(true);
+});
+
+// The bot sign-up of 2026-12-19 (website signup 51b82d09-…), exactly as it
+// reached investor_signups: the island's own fields, no honeypot or fill time.
+const BOT_2026_12_19 = {
+  email: "co.l.ed.o.07.t.re.yno.ld.s@gmail.com",
+  level: "Potential Buyer",
+  market: "atlanta",
+  number: "7903831043",
+  lastName: "FHgynGxLTxOzDJyN",
+  buyerType: "Both",
+  firstName: "tmEPfHRhKlnimUMZ",
+  consentMarketing: true,
+  consentDealAlerts: true,
+  investorLiftScore: 0,
+  consentDealUpdates: true,
+};
+
+const expectKeptButNotSent = async (payload, reason) => {
+  vi.stubEnv("DOTATO_BUYERS_WEBHOOK_URL", DOTATO_URL);
+  const res = await post(payload);
+  // A bot learns nothing from the answer.
+  expect(res.statusCode).toBe(200);
+  const [[, stored]] = callsTo(SUPABASE_PATH);
+  expect(stored.raw.screened).toBe(reason);
+  expect(callsTo("/hvg-buyers/")).toHaveLength(0);
+  expect(axios.post).toHaveBeenCalledTimes(1);
+};
+
+test("the 2026-12-19 bot sign-up never reaches dotato, and is kept for the record", async () => {
+  await expectKeptButNotSent(BOT_2026_12_19, "no fill time");
+  axios.post.mockClear();
+  // Even when it waits on the page and leaves the honeypot empty, its name gives it away.
+  await expectKeptButNotSent({ ...BOT_2026_12_19, fax: "", fillTimeMs: 9000 }, "machine-made name");
+});
+
+test("the earlier bots' names are screened too", () => {
+  for (const [firstName, lastName] of [
+    ["SzpNwWZpgpCSNxdP", "eYZAEQJOkELkefbWNFYW"],
+    ["bFhgiFHOwJynfxMis", "aNmIsWaOLpsegoAFD"],
+    ["FEgNAXoFcPaZVbfngatbig", "iQOiYvaDQlPYGyiXEszsKl"],
+    ["iOUMzEsJtGEhaAFIyDIanfw", "dtLwzcIvILrushzVUC"],
+  ]) {
+    expect(screenSignup(realBuyerFormPayload({ firstName, lastName }))).toBe("machine-made name");
+  }
+});
+
+test("a filled honeypot or a form sent too fast is kept but not sent on", async () => {
+  await expectKeptButNotSent(realBuyerFormPayload({ fax: "555-1234" }), "honeypot");
+  for (const fillTimeMs of [400, 2999, "soon", undefined]) {
+    axios.post.mockClear();
+    await expectKeptButNotSent(realBuyerFormPayload({ fillTimeMs }), "no fill time");
+  }
+});
+
+test("a gmail address stuffed with dots is screened", () => {
+  expect(screenSignup(realBuyerFormPayload({ email: "zed.ek.i.w.al.l.8.5.82@gmail.com" }))).toBe(
+    "dot-stuffed gmail"
+  );
+  expect(screenSignup(realBuyerFormPayload({ email: "pat.q.investor@gmail.com" }))).toBe(null);
+  expect(screenSignup(realBuyerFormPayload({ email: "a.b.c.d.e@company.com" }))).toBe(null);
+});
+
+test("real names with capitals inside them, or typed with caps lock, go through", async () => {
+  for (const [firstName, lastName] of [
+    ["LaShawnDa", "McDonald"],
+    ["Maria", "DeLaCruz"],
+    ["Pieter", "VanDerBeek"],
+    ["jOHN", "sMITH"],
+    ["MARY", "O'BRIEN"],
+    ["DeShaun", "Smith-Jones"],
+  ]) {
+    expect(screenSignup(realBuyerFormPayload({ firstName, lastName }))).toBe(null);
+  }
+  vi.stubEnv("DOTATO_BUYERS_WEBHOOK_URL", DOTATO_URL);
+  await post(realBuyerFormPayload({ firstName: "LaShawnDa", lastName: "McDonald" }));
+  expect(callsTo("/hvg-buyers/")).toHaveLength(1);
+  const [[, stored]] = callsTo(SUPABASE_PATH);
+  expect(stored.raw).not.toHaveProperty("screened");
 });
