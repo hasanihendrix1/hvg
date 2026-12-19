@@ -16,6 +16,48 @@ const GOOGLE_SCRIPT_URL = process.env.REACT_APP_GOOGLE_APPS_SCRIPT_URL_BUYER;
 const NETLIFY_FORMS_ORIGIN = process.env.URL || "https://hendrixventures.com";
 
 const SINK_TIMEOUT_MS = 3500;
+// Time on the page, from navigation: the form sits below the fold, so a person
+// takes far longer than this to reach it and fill it in.
+const MIN_FILL_TIME_MS = 3000;
+
+const isUpper = (c) => c >= "A" && c <= "Z";
+
+// "tmEPfHRhKlnimUMZ": capitals scattered through a word. "McDonald",
+// "DeLaCruz" and caps lock ("sMITH") pass; a full name typed with no spaces
+// ("DeAndreMcCoy") can trip it, and is then kept, as below.
+function machineMadeWord(w) {
+  let innerCaps = 0;
+  let flips = 0;
+  for (let i = 1; i < w.length; i++) {
+    if (isUpper(w[i])) innerCaps++;
+    if (isUpper(w[i]) !== isUpper(w[i - 1])) flips++;
+  }
+  return innerCaps >= 3 && flips >= 4;
+}
+
+const machineMadeName = (name) =>
+  String(name).split(/[^A-Za-z]+/).some(machineMadeWord);
+
+// Gmail ignores dots, so "co.l.ed.o.07.t.re.yno.ld.s@gmail.com" is a bot
+// minting new addresses for one inbox; people rarely type more than two.
+function dotStuffedGmail(email) {
+  const [local, domain] = String(email).toLowerCase().split("@");
+  if (domain !== "gmail.com" && domain !== "googlemail.com") return false;
+  return (local.match(/\./g) || []).length >= 4;
+}
+
+/**
+ * Why a signup looks like a bot, or null. Every bot signup through
+ * 2026-12-19 had a random mixed-case name and a dot-stuffed gmail address.
+ */
+export function screenSignup(b) {
+  if (typeof b.fax === "string" && b.fax.trim() !== "") return "honeypot";
+  const fillTimeMs = Number(b.fillTimeMs);
+  if (!Number.isFinite(fillTimeMs) || fillTimeMs < MIN_FILL_TIME_MS) return "fill time";
+  if (machineMadeName(b.firstName) || machineMadeName(b.lastName)) return "machine-made name";
+  if (dotStuffedGmail(b.email)) return "dot-stuffed gmail";
+  return null;
+}
 
 // ⚖ The buyer form's required box, as shown by src/islands/BuyerSignup.tsx
 // (tests/consent-sync.test.mjs fails if they differ). Calls and emails only.
@@ -72,6 +114,7 @@ export const handler = async (event) => {
     const submissionId = randomUUID();
     // Read per call so a deploy can switch it on without a code change.
     const dotatoUrl = process.env.DOTATO_BUYERS_WEBHOOK_URL;
+    const screened = screenSignup(buyerData);
     // Only a literal true is a yes, box by box. The same fields go to both
     // records, so the website's row and dotato's card can be compared.
     const textConsents = {
@@ -100,6 +143,7 @@ export const handler = async (event) => {
             submissionId,
             consentText: BUYER_CONSENT_TEXT,
             ...textConsents,
+            ...(screened ? { screened } : {}),
           },
         },
         {
@@ -173,6 +217,19 @@ export const handler = async (event) => {
           timeout: SINK_TIMEOUT_MS,
         }
       );
+
+    // Kept in the website's own record, marked, so a real buyer screened by
+    // mistake can be found (raw->>'screened' is not null) and added by hand;
+    // sent nowhere else. A bot learns nothing.
+    if (screened) {
+      console.warn("Buyer signup screened as a bot:", screened, submissionId);
+      try {
+        await postSupabase();
+      } catch (err) {
+        console.error("Supabase insert of a screened signup failed:", err && err.message);
+      }
+      return { statusCode: 200, body: JSON.stringify({ message: "Success" }) };
+    }
 
     const [storeResult, sheetResult, , dotatoResult] = await Promise.allSettled([
       postSupabase(),
